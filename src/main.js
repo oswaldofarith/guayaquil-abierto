@@ -29,6 +29,8 @@ import { Barrio } from './barrio.js';
 import { Wallet } from './economy.js';
 import { Fuel } from './fuel.js';
 import { Jobs } from './jobs.js';
+import { Missions } from './missions.js';
+import { MISSIONS as MISSION_LIST } from './story.js';
 
 const lowSpec = isTouch || navigator.hardwareConcurrency <= 4;
 if (isTouch) document.body.classList.add('touch');
@@ -77,7 +79,7 @@ const world = new World(scene, { radius: lowSpec ? 300 : 400 });
 const look = new Look({ renderer, scene, camera, sun, world, isTouch });
 look.initBloom();
 const elevated = new Elevated(scene, world);
-let traffic, player, landmarks, hud, cityMap, police, carjack, fire, ambulances, barrio, fuelSt, jobs, ownCar = null, startHome = false;
+let traffic, player, landmarks, hud, cityMap, police, carjack, fire, ambulances, barrio, fuelSt, jobs, missions, ownCar = null, startHome = false;
 const wallet = new Wallet(); // el personaje empieza con $5 (economy.js)
 const at = new URLSearchParams(location.search).get('en');
 
@@ -234,14 +236,28 @@ async function boot() {
   fuelSt.setHUD(hud);
   jobs.setHUD(hud);
   jobs.camera = camera;
-  hud.extra = (c, x, z, S, R) => { police.drawMinimap(c, x, z, S, R); fire.drawMinimap(c, x, z, S, R); ambulances.drawMinimap(c, x, z, S, R); };
-  cityMap.overlay = (...a) => police.drawCityMap(...a);
+  // misiones con historia (missions.js): escenas de diálogo con los personajes; el juego se pausa durante la escena
+  missions = new Missions({ scene, world, traffic, police, jobs, wallet, hud, camera });
+  missions.talk.onOpen = () => { if (sound.ctx) sound.ctx.suspend(); radio.pause(); };
+  missions.talk.onClose = () => { clearPresses(); if (sound.ctx && !document.hidden) sound.ctx.resume(); last = performance.now(); };
+  missionSave(missions);
+  hud.extra = (c, x, z, S, R) => { police.drawMinimap(c, x, z, S, R); fire.drawMinimap(c, x, z, S, R); ambulances.drawMinimap(c, x, z, S, R); missions.drawMinimap(c, x, z, S, R); };
+  cityMap.overlay = (...a) => { police.drawCityMap(...a); missions.drawCityMap(...a); };
   camPos.set(player.pos.x, 62, player.pos.z + 26);
   patchTree(scene);
   playBtn.disabled = false;
   if (!document.getElementById('info') || document.getElementById('info').classList.contains('hidden')) playBtn.focus({ preventScroll: true });
   loadingEl.textContent = '';
   renderer.render(scene, camera);
+}
+
+// ---------- avance de las misiones ----------
+// Se guarda en el navegador qué misiones terminaste (con ?en= o ?mision= no se lee ni se escribe).
+const MIS_KEY = 'estado-de-excepcion.misiones';
+function missionSave(m) {
+  if (at) return;
+  try { m.load(JSON.parse(localStorage.getItem(MIS_KEY) || 'null')); } catch { /* sin avance guardado */ }
+  m.onProgress = () => { try { localStorage.setItem(MIS_KEY, JSON.stringify(m.save())); } catch { /* el navegador no deja guardar */ } };
 }
 
 // ---------- cámara ----------
@@ -325,7 +341,7 @@ let last = performance.now(), running = false, fpsAcc = 0, fpsN = 0, fpsCool = 1
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (cityMap && cityMap.isOpen) { if (running) requestAnimationFrame(frame); return; }
+  if ((cityMap && cityMap.isOpen) || (missions && missions.talk.isOpen)) { if (running) requestAnimationFrame(frame); return; }
   pollInput();
   handleActions(player, hud, sound, radio); // E / Enter / Espacio: subir y bajar; N sonido; K ayuda de teclas; R/Q radio
   if (consumeCam()) zoomIdx = (zoomIdx + 1) % ZOOMS.length;
@@ -350,6 +366,7 @@ function frame(now) {
   }
   damage.update(dt, traffic.vehicles, player); // abolladuras, luces rotas, chispas y humo
   jobs.update(dt, player); // trabajos de bombero, ambulancia y taxi (J)
+  missions.update(dt, player); // misiones con historia y sus escenas de diálogo
   carjack.update(dt, player, camera); // conductores que se bajaron
   world.update(player.pos.x, player.pos.z);
   landmarks.update(dt, player.pos.x, player.pos.z);
@@ -406,6 +423,14 @@ playBtn.addEventListener('click', () => {
   if (startHome) hud.toast('<b>Bienvenido a Sauces 9</b>Estás frente a la UPC de Sauces 9, y tu carro está estacionado al lado. Explora libremente.', 6);
   else if (!at) hud.toast('<b>Bienvenido al Malecón</b>Estás junto a La Rotonda, donde empieza la avenida 9 de Octubre. Explora libremente.', 6);
   requestAnimationFrame(frame);
+  // la primera vez: quién te busca para la primera misión
+  setTimeout(() => {
+    const m = missions && missions.next, p = m && !m.auto && !missions.active && missions.places[m.start];
+    if (!p || missions.talk.isOpen) return;
+    const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
+    const first = m === MISSION_LIST[0];
+    hud.toast(`<b>💬 ${first ? 'Doña Fanny te está buscando' : 'Una misión te espera'}</b>${first ? 'Está a pocos pasos, frente a su tienda' : 'Te esperan'}, a ${d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km'}. Busca el 💬 rosado en el minimapa.`, 7);
+  }, 7500);
   // el mapa de la ciudad se descarga en segundo plano para que abra al instante
   setTimeout(() => cityMap && cityMap.load(), 4000);
 });
@@ -429,4 +454,4 @@ document.getElementById('radio').addEventListener('click', () => radio.next(1));
 boot().catch((e) => { console.error(e); loadingEl.textContent = 'No se pudo cargar el mapa: ' + e.message; });
 
 // acceso para depurar desde la consola
-window.__gye = { look, damage, get carjack() { return carjack; }, daynight, sound, radio, Radio, STATIONS, get player() { return player; }, get ownCar() { return ownCar; }, get landmarks() { return landmarks; }, world, get traffic() { return traffic; }, get cityMap() { return cityMap; }, showroom: (h = 0) => showroom(traffic, Vehicle, player.pos.x, player.pos.z, h), get police() { return police; }, get fire() { return fire; }, get ambulances() { return ambulances; }, get barrio() { return barrio; }, wallet, get fuel() { return fuelSt; }, get jobs() { return jobs; }, scene, camera, renderer };
+window.__gye = { look, damage, get carjack() { return carjack; }, daynight, sound, radio, Radio, STATIONS, get player() { return player; }, get ownCar() { return ownCar; }, get landmarks() { return landmarks; }, world, get traffic() { return traffic; }, get cityMap() { return cityMap; }, showroom: (h = 0) => showroom(traffic, Vehicle, player.pos.x, player.pos.z, h), get police() { return police; }, get fire() { return fire; }, get ambulances() { return ambulances; }, get barrio() { return barrio; }, wallet, get fuel() { return fuelSt; }, get jobs() { return jobs; }, get missions() { return missions; }, scene, camera, renderer };
