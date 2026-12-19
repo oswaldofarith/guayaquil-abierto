@@ -1,0 +1,37 @@
+[
+  {
+    "file": "hoja-*.jpg",
+    "types": 66,
+    "errors": []
+  },
+  {
+    "file": "juego-pc-dia.png",
+    "size": "pc",
+    "models": 56,
+    "calls": 388,
+    "triangles": 1302303,
+    "geometries": 328,
+    "farBodies": 2,
+    "errors": []
+  },
+  {
+    "file": "juego-tel-dia.png",
+    "size": "tel",
+    "models": 56,
+    "calls": 320,
+    "triangles": 1268405,
+    "geometries": 294,
+    "farBodies": 3,
+    "errors": []
+  },
+  {
+    "file": "juego-pc-noche.png",
+    "size": "pc",
+    "models": 56,
+    "calls": 399,
+    "triangles": 1317103,
+    "geometries": 343,
+    "farBodies": 1,
+    "errors": []
+  }
+]
